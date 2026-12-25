@@ -1,12 +1,10 @@
 package org.apache.airavata.datacatalog.api.query.impl;
 
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.Deque;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
+import java.util.stream.Collectors;
 
 import org.apache.airavata.datacatalog.api.Permission;
 import org.apache.airavata.datacatalog.api.model.MetadataSchemaEntity;
@@ -20,20 +18,15 @@ import org.apache.calcite.sql.SqlKind;
 import org.apache.calcite.sql.SqlNode;
 import org.apache.calcite.sql.SqlSelect;
 import org.apache.calcite.sql.dialect.PostgresqlSqlDialect;
-import org.apache.calcite.sql.util.SqlShuttle;
 import org.springframework.stereotype.Component;
 
 @Component
 public class PostgresqlMetadataSchemaQueryWriterImpl implements MetadataSchemaQueryWriter {
 
-    private static final class MetadataSchemaFieldFilterRewriter extends SqlShuttle {
+    private static final class MetadataSchemaFieldFilterRewriter {
 
         final Collection<MetadataSchemaEntity> metadataSchemas;
         final Map<String, String> tableAliases;
-        final StringBuilder sql = new StringBuilder();
-        // Maintain queue of binary logical operators so we know when to
-        // open/close parentheses and when to add "AND" and "OR" to the query
-        Deque<SqlCall> binaryLogicalOperatorNodes = new ArrayDeque<>();
 
         MetadataSchemaFieldFilterRewriter(Collection<MetadataSchemaEntity> metadataSchemas,
                 Map<String, String> tableAliases) {
@@ -85,70 +78,41 @@ public class PostgresqlMetadataSchemaQueryWriterImpl implements MetadataSchemaQu
             return null;
         }
 
-        public String finalizeSql() {
-            while (!this.binaryLogicalOperatorNodes.isEmpty()) {
-                this.binaryLogicalOperatorNodes.pop();
-                this.sql.append(" ) ");
-            }
-            return this.sql.toString();
-        }
-
-        @Override
-        public SqlNode visit(SqlCall call) {
-            SqlCall currentOperator = this.binaryLogicalOperatorNodes.peek();
-            while (currentOperator != null
-                    && !call.getParserPosition().overlaps(currentOperator.getParserPosition())) {
-                this.binaryLogicalOperatorNodes.remove();
-                currentOperator = this.binaryLogicalOperatorNodes.peek();
-                this.sql.append(" ) ");
-                this.sql.append(currentOperator.getOperator().toString());
-                this.sql.append(" ");
-            }
-            if (call.getKind() == SqlKind.NOT) {
-                this.sql.append(" NOT ");
-            } else if (call.getKind() == SqlKind.AND || call.getKind() == SqlKind.OR) {
-                this.binaryLogicalOperatorNodes.push(call);
-                this.sql.append("( ");
-            } else {
-                SqlNode sqlNode = call.getOperandList().get(0);
+        String rewrite(SqlNode node) {
+            if (node instanceof SqlCall call) {
+                List<SqlNode> operands = call.getOperandList();
+                if (call.getKind() == SqlKind.AND || call.getKind() == SqlKind.OR) {
+                    return operands.stream().map(this::rewrite)
+                            .collect(Collectors.joining(" " + call.getKind().sql + " ", "(", ")"));
+                }
+                if (call.getKind() == SqlKind.NOT) {
+                    return "NOT (" + rewrite(operands.get(0)) + ")";
+                }
                 // TODO: this assumes that there would only ever be one metadata schema field
                 // and that it comes first and the second operand is a literal
-                if (sqlNode.isA(Set.of(SqlKind.IDENTIFIER))) {
-                    SqlIdentifier sqlIdentifier = (SqlIdentifier) sqlNode;
-                    MetadataSchemaFieldEntity metadataSchemaField = resolveMetadataSchemaField(sqlIdentifier);
-                    if (metadataSchemaField != null) {
-                        // TODO: assuming an alias
-                        sql.append(sqlIdentifier.names.get(0));
-                        sql.append(".");
-                        sql.append("metadata @@ '");
-                        sql.append(metadataSchemaField.getJsonPath());
-                        sql.append(" ");
-                        switch (call.getOperator().kind) {
-                            case EQUALS:
-                                sql.append(" == ");
-                                break;
-                            default:
-                                sql.append(call.getOperator().kind.sql);
-                                break;
-                        }
-                        sql.append(call.getOperandList().get(1).toSqlString(new PostgresqlSqlDialect(
-                                PostgresqlSqlDialect.DEFAULT_CONTEXT.withLiteralQuoteString("\""))));
-                        sql.append("'");
-                    } else {
-                        sql.append(call.toSqlString(PostgresqlSqlDialect.DEFAULT));
+                if (operands.size() == 2 && withoutCast(operands.get(0)) instanceof SqlIdentifier identifier) {
+                    MetadataSchemaFieldEntity field = resolveMetadataSchemaField(identifier);
+                    if (field != null) {
+                        return rewriteFieldComparison(call, identifier, field);
                     }
                 }
-
-                if (currentOperator != null && !(call.getParserPosition().getEndColumnNum() == currentOperator
-                        .getParserPosition().getEndColumnNum()
-                        && call.getParserPosition().getEndLineNum() == currentOperator.getParserPosition()
-                                .getEndLineNum())) {
-                    sql.append(" ");
-                    sql.append(currentOperator.getOperator().toString());
-                    sql.append(" ");
-                }
             }
-            return super.visit(call);
+            return node.toSqlString(PostgresqlSqlDialect.DEFAULT).getSql();
+        }
+
+        private static String rewriteFieldComparison(SqlCall call, SqlIdentifier identifier,
+                MetadataSchemaFieldEntity field) {
+            String operator = call.getKind() == SqlKind.EQUALS ? "==" : call.getKind().sql;
+            String value = withoutCast(call.getOperandList().get(1)).toSqlString(new PostgresqlSqlDialect(
+                    PostgresqlSqlDialect.DEFAULT_CONTEXT.withLiteralQuoteString("\""))).getSql();
+            String jsonPath = field.getJsonPath() + " " + operator + " " + value;
+            // TODO: assuming an alias
+            return identifier.names.get(0) + ".metadata @@ '" + jsonPath.replace("'", "''") + "'";
+        }
+
+        // Calcite's validator casts operands to a common type, which a jsonpath cannot hold
+        private static SqlNode withoutCast(SqlNode node) {
+            return node.getKind() == SqlKind.CAST ? ((SqlCall) node).operand(0) : node;
         }
     }
 
@@ -186,8 +150,7 @@ public class PostgresqlMetadataSchemaQueryWriterImpl implements MetadataSchemaQu
             Map<String, String> tableAliases) {
         MetadataSchemaFieldFilterRewriter filterRewriter = new MetadataSchemaFieldFilterRewriter(metadataSchemas,
                 tableAliases);
-        sqlNode.accept(filterRewriter);
-        return filterRewriter.finalizeSql();
+        return filterRewriter.rewrite(((SqlSelect) sqlNode).getWhere());
     }
 
     String writeCommonTableExpressions(UserEntity userEntity, Collection<MetadataSchemaEntity> metadataSchemas) {

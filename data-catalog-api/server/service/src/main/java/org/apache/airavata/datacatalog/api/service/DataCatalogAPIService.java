@@ -50,10 +50,10 @@ import org.apache.airavata.datacatalog.api.exception.MetadataSchemaSqlValidateEx
 import org.apache.airavata.datacatalog.api.query.MetadataSchemaQueryResult;
 import org.apache.airavata.datacatalog.api.sharing.SharingManager;
 import org.apache.airavata.datacatalog.api.sharing.exception.SharingException;
-import org.lognet.springboot.grpc.GRpcService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import io.grpc.Status;
@@ -69,7 +69,7 @@ import org.apache.airavata.datacatalog.api.GrantPermissionToGroupOnAllRequest;
 import org.apache.airavata.datacatalog.api.GrantPermissionToGroupOnAllResponse;
 
 
-@GRpcService
+@Service
 public class DataCatalogAPIService extends DataCatalogAPIServiceGrpc.DataCatalogAPIServiceImplBase {
 
     private static final Logger logger = LoggerFactory.getLogger(DataCatalogAPIService.class);
