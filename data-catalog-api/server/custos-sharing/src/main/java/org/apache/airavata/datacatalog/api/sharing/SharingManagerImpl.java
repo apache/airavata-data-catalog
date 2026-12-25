@@ -172,11 +172,6 @@ public class SharingManagerImpl implements SharingManager {
     }
 
     @Override
-    public String getDataProductSharingView() {
-        return "custos_data_product_sharing_view";
-    }
-
-    @Override
     public void grantPermissionToUser(UserInfo userInfo, DataProduct dataProduct, Permission permission,
             UserInfo sharedByUser)
             throws SharingException {

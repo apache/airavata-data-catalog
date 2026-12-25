@@ -13,7 +13,6 @@ import org.apache.airavata.datacatalog.api.model.MetadataSchemaEntity;
 import org.apache.airavata.datacatalog.api.model.MetadataSchemaFieldEntity;
 import org.apache.airavata.datacatalog.api.model.UserEntity;
 import org.apache.airavata.datacatalog.api.query.MetadataSchemaQueryWriter;
-import org.apache.airavata.datacatalog.api.sharing.SharingManager;
 import org.apache.calcite.sql.SqlBasicCall;
 import org.apache.calcite.sql.SqlCall;
 import org.apache.calcite.sql.SqlIdentifier;
@@ -22,14 +21,10 @@ import org.apache.calcite.sql.SqlNode;
 import org.apache.calcite.sql.SqlSelect;
 import org.apache.calcite.sql.dialect.PostgresqlSqlDialect;
 import org.apache.calcite.sql.util.SqlShuttle;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 @Component
 public class PostgresqlMetadataSchemaQueryWriterImpl implements MetadataSchemaQueryWriter {
-
-    @Autowired
-    SharingManager sharingManager;
 
     private static final class MetadataSchemaFieldFilterRewriter extends SqlShuttle {
 
@@ -200,22 +195,20 @@ public class PostgresqlMetadataSchemaQueryWriterImpl implements MetadataSchemaQu
         List<String> ctes = new ArrayList<>();
         long userDbId = userEntity.getUserId(); // userEntity -> user -> getUserId()
         List<String> groupIds = userEntity.getGroupIds();
-        // user_group_union CTE
-        // (simple_data_product_sharing_view, integer)
-        //union (simple_group_sharing, varchar)
+        // Direct shares and those of the user's groups. Unlike the sharing view, children of a shared data product are not
+        // included; the view's recursive query is too slow.
         StringBuilder unionCte = new StringBuilder();
         unionCte.append("user_group_union AS (");
 
-        //user_id = userDbId, permission_id in (0,1) => OWNER=0,READ=1
-        unionCte.append(" SELECT data_product_id FROM ")
-                .append(sharingManager.getDataProductSharingView()) // "simple_data_product_sharing_view"
-                .append(" WHERE user_id = ")
+        unionCte.append(" SELECT sus.data_product_id FROM simple_user_sharing sus")
+                .append(" JOIN simple_user su ON su.simple_user_id = sus.simple_user_id")
+                .append(" WHERE su.user_id = ")
                 .append(userDbId)
-                .append(" AND permission_id IN (")
-                .append(Permission.OWNER.getNumber())
-                .append(",")
-                .append(Permission.READ.getNumber())
-                .append(")");
+                .append(" AND sus.permission_id IN ('")
+                .append(Permission.OWNER.name())
+                .append("','")
+                .append(Permission.READ.name())
+                .append("')");
 
         if (groupIds != null && !groupIds.isEmpty()) {
             unionCte.append(" UNION SELECT sgs.data_product_id ")
@@ -255,18 +248,6 @@ public class PostgresqlMetadataSchemaQueryWriterImpl implements MetadataSchemaQu
         sb.append("from data_product dp_ ");
         sb.append("inner join data_product_metadata_schema dpms_ on dpms_.data_product_id = dp_.data_product_id ");
         sb.append("inner join metadata_schema ms_ on ms_.metadata_schema_id = dpms_.metadata_schema_id ");
-        //sb.append("inner join ");
-        //sb.append(sharingManager.getDataProductSharingView());
-        //sb.append(" dpsv_ on dpsv_.data_product_id = dp_.data_product_id ");
-        //sb.append("and dpsv_.user_id = ");
-        // TODO: change these to be bound parameters
-        //sb.append(userEntity.getUserId());
-        //sb.append(" and dpsv_.permission_id in (");
-        // sb.append(Permission.OWNER.getNumber());
-        //sb.append(",");
-        //sb.append(Permission.READ.getNumber());
-        //sb.append(") ");
-        //sb.append("where ms_.metadata_schema_id = " + metadataSchemaEntity.getMetadataSchemaId());
         sb.append("   WHERE dp_.data_product_id IN (SELECT data_product_id FROM user_group_union)");
         sb.append("     AND ms_.metadata_schema_id = ");
         sb.append(metadataSchemaEntity.getMetadataSchemaId());

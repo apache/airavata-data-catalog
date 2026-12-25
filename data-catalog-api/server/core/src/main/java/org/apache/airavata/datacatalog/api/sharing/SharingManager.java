@@ -40,16 +40,6 @@ public interface SharingManager {
     boolean userHasAccess(UserInfo userInfo, DataProduct dataProduct, Permission permission) throws SharingException;
 
     /**
-     * Return the name of the database view that includes sharing information
-     * for each data product. The view should contain the following columns:
-     * data_product_id, user_id, and permission_id where the permission_id
-     * should be a number as defined in the {@link Permission} enum.
-     *
-     * @return
-     */
-    String getDataProductSharingView();
-
-    /**
      * Grant permission to the user for the given data product.
      *
      * @param userInfo
