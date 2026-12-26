@@ -81,17 +81,20 @@ public class SimpleSharingManagerImpl implements SharingManager {
         UserEntity user = resolveUser(userInfo);
         DataProductEntity dataProductEntity = resolveDataProduct(dataProduct);
 
+        // Direct table query - avoids the expensive recursive CTE in the sharing view
         Query userQuery = entityManager.createNativeQuery(
                 "SELECT 1 " +
-                        "  FROM " + getDataProductSharingView() +
-                        " WHERE user_id = :user_id " +
-                        "   AND data_product_id = :dp_id " +
-                        "   AND permission_id IN (:perm_ids_int)"
+                        "  FROM simple_user_sharing sus " +
+                        "  JOIN simple_user su ON su.simple_user_id = sus.simple_user_id " +
+                        " WHERE su.user_id = :user_id " +
+                        "   AND sus.data_product_id = :dp_id " +
+                        "   AND sus.permission_id IN (:perm_ids_str) " +
+                        " LIMIT 1"
         );
         userQuery.setParameter("user_id", user.getUserId());
         userQuery.setParameter("dp_id", dataProductEntity.getDataProductId());
-        userQuery.setParameter("perm_ids_int",
-                Arrays.asList(permission.getNumber(), Permission.OWNER.getNumber())
+        userQuery.setParameter("perm_ids_str",
+                Arrays.asList(permission.name(), Permission.OWNER.name())
         );
 
         boolean userHasPerm = !userQuery.getResultList().isEmpty();
@@ -106,7 +109,8 @@ public class SimpleSharingManagerImpl implements SharingManager {
                             "  JOIN simple_group g ON sgs.simple_group_id = g.simple_group_id " +
                             " WHERE sgs.data_product_id = :dp_id " +
                             "   AND sgs.permission_id IN (:perm_ids_str) " +
-                            "   AND g.external_id IN (:group_external_ids)"
+                            "   AND g.external_id IN (:group_external_ids) " +
+                            " LIMIT 1"
             );
             groupQuery.setParameter("dp_id", dataProductEntity.getDataProductId());
             groupQuery.setParameter("perm_ids_str",
@@ -118,11 +122,6 @@ public class SimpleSharingManagerImpl implements SharingManager {
             return groupHasPerm;
         }
         return false;
-    }
-
-    @Override
-    public String getDataProductSharingView() {
-        return "simple_data_product_sharing_view";
     }
 
     @Override
